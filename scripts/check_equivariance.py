@@ -1,22 +1,19 @@
 #!/usr/bin/env python3
-import os
-import json
-import pandas as pd
-import numpy as np
 import argparse
-import glob
-import re
-import time
-import signal
-import warnings
-
-from multiprocessing import Pool, cpu_count
-from tqdm import tqdm
-from sympy.combinatorics import Permutation, PermutationGroup
-import pyCICY
 import gc
+import glob
 import hashlib
+import json
+import os
+import re
+import signal
+from multiprocessing import Pool, cpu_count
+
+import numpy as np
 import orjson
+import pandas as pd
+from sympy.combinatorics import Permutation, PermutationGroup
+from tqdm import tqdm
 
 # Fix for AttributeError: module 'numpy' has no attribute 'int' in pyCICY
 if not hasattr(np, "int"):
@@ -34,7 +31,7 @@ def _new_array(*args, **kwargs):
             e
         ) or "setting an array element with a sequence" in str(e):
             return _old_array(*args, **kwargs, dtype=object)
-        raise e
+        raise
 
 
 np.array = _new_array
@@ -50,11 +47,11 @@ def build_symmetry_group(cy_id, db):
     """Build the ambient space symmetry group for canonicalisation.
     Uses 'Group Generators' from full_cicy_database.json.
     """
-    cy_entry = next((e for e in db if e["Num"] == cy_id), None)
+    cy_entry = next((e for e in db if e.get("Num", e.get("id")) == cy_id), None)
     if not cy_entry:
         return None, None
-    h11 = cy_entry.get("H11")
-    raw_gens = cy_entry.get("Group Generators", [])
+    h11 = cy_entry.get("H11", cy_entry.get("h11"))
+    raw_gens = cy_entry.get("Group Generators", cy_entry.get("sym_gen", []))
     if not raw_gens:
         gSym = [list(range(h11))]
     else:
@@ -91,7 +88,7 @@ def get_divisor_action_info(cy_entry, g):
 
     # All have non-empty permutations; use the first one
     perm_generators_raw = matching[0][2]
-    h11 = cy_entry.get("H11")
+    h11 = cy_entry.get("H11", cy_entry.get("h11"))
 
     # Convert cycle notation (1-indexed) to full permutation arrays (0-indexed)
     generators = []
@@ -210,7 +207,7 @@ def scan_and_canonicalise_worker(args):
                 if h_c not in representative_matrices:
                     representative_matrices[h_c] = m_list
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"Error in worker: {e}")
 
     return events, representative_matrices
@@ -218,14 +215,16 @@ def scan_and_canonicalise_worker(args):
 
 # --- Cohomology Workers ---
 _worker_X = None
+_worker_triple = None
+_worker_c2 = None
 _worker_mode = None
 _worker_divisor_group = None
 
 
-def init_worker(cicy_conf_with_dims, mode, divisor_group):
+def init_worker(cicy_conf_with_dims, mode, divisor_group, is_favour=False):
     """Initializes the CICY manifold once per worker process."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    global _worker_X, _worker_mode, _worker_divisor_group
+    global _worker_X, _worker_triple, _worker_c2, _worker_mode, _worker_divisor_group
     _worker_mode = mode
     _worker_divisor_group = divisor_group
 
@@ -240,7 +239,22 @@ def init_worker(cicy_conf_with_dims, mode, divisor_group):
 
     from pyCICY import CICY
 
+    if is_favour:
+        CICY.hodge_data = lambda self: [1, 0, self.len, 0]
+
     _worker_X = CICY(cicy_conf_with_dims)
+    _worker_triple = np.rint(_worker_X.triple).astype(np.int64)
+    _worker_c2 = np.rint(
+        np.einsum("rst,st->r", _worker_X.triple, _worker_X.c2_tensor)
+    ).astype(np.int64)
+
+
+def _exact_line_euler(bundle):
+    """Exact integer Hirzebruch-Riemann-Roch Euler characteristic chi(X, O(k))."""
+    b = np.asarray(bundle, dtype=np.int64)
+    cubic = int(np.einsum("i,j,k,ijk->", b, b, b, _worker_triple))
+    linear = int(b @ _worker_c2)
+    return (2 * cubic + linear) // 12
 
 
 def check_equivariance(item):
@@ -252,39 +266,34 @@ def check_equivariance(item):
       group action, and chi(X, sum_of_orbit) ≡ 0 mod gamma for each orbit.
     """
     line_bundles, gamma = item
-    global _worker_X, _worker_mode, _worker_divisor_group
 
     if _worker_mode == "trivial":
         return _check_equivariance_trivial(line_bundles, gamma)
-    else:
-        return _check_equivariance_nontrivial(line_bundles, gamma)
+    return _check_equivariance_nontrivial(line_bundles, gamma)
 
 
 def _check_equivariance_trivial(line_bundles, gamma):
     """Original check: m(L) * chi(X, L) ≡ 0 mod gamma for each distinct L."""
-    global _worker_X
-
     unique_line_bundles = {}  # tuple(L) -> {'multiplicity': m, 'chi': chi}
 
     for L in line_bundles:
         L_tuple = tuple(int(x) for x in L)
         if L_tuple not in unique_line_bundles:
             try:
-                chi_L = int(_worker_X.line_co_euler(list(L_tuple)))
+                chi_L = _exact_line_euler(L_tuple)
                 unique_line_bundles[L_tuple] = {
                     "multiplicity": 1,
                     "chi": chi_L,
                 }
-            except:
+            except Exception:  # noqa: BLE001
                 return False  # Assume fail on error
         else:
             unique_line_bundles[L_tuple]["multiplicity"] += 1
 
-    cond6 = all(
+    return all(
         (info["multiplicity"] * info["chi"]) % gamma == 0
         for info in unique_line_bundles.values()
     )
-    return cond6
 
 
 def _check_equivariance_nontrivial(line_bundles, gamma):
@@ -297,7 +306,6 @@ def _check_equivariance_nontrivial(line_bundles, gamma):
     3. Verify that the total Euler characteristic of EACH orbit block
        is divisible by the group order.
     """
-    global _worker_X, _worker_divisor_group
     h11 = len(line_bundles[0])
     bundles = [tuple(int(x) for x in L) for L in line_bundles]
 
@@ -309,8 +317,8 @@ def _check_equivariance_nontrivial(line_bundles, gamma):
     chi_cache = {}
     for b in set(bundles):
         try:
-            chi_cache[b] = int(_worker_X.line_co_euler(list(b)))
-        except:
+            chi_cache[b] = _exact_line_euler(b)
+        except Exception:  # noqa: BLE001
             return False
 
     processed_bundles = set()
@@ -361,7 +369,7 @@ def process_manifold(cy, h11, g, db, n_workers, raw_path=None):
         return None
 
     # Look up CY entry in full database
-    cy_entry = next((e for e in db if e["Num"] == cy), None)
+    cy_entry = next((e for e in db if e.get("Num", e.get("id")) == cy), None)
     if cy_entry is None:
         print(f"  Error: CY Num {cy} not found in database.")
         return None
@@ -405,9 +413,9 @@ def process_manifold(cy, h11, g, db, n_workers, raw_path=None):
 
     # 2. Extract Stats
     n_total = len(all_events)
-    unique_h_c = sorted(list(set(e[0] for e in all_events)))
-    unique_h_g = set(e[1] for e in all_events)
-    unique_h_f = set(e[2] for e in all_events)
+    unique_h_c = sorted({e[0] for e in all_events})
+    unique_h_g = {e[1] for e in all_events}
+    unique_h_f = {e[2] for e in all_events}
 
     n_unique_col = len(unique_h_c)
     n_unique_geom = len(unique_h_g)
@@ -423,26 +431,27 @@ def process_manifold(cy, h11, g, db, n_workers, raw_path=None):
     # Build CICY configuration for pyCICY
     cicy_conf = cy_entry["Conf"]
     cicy_conf_with_dims = [[sum(row) - 1] + [int(x) for x in row] for row in cicy_conf]
+    is_favour = bool(cy_entry.get("Favour", False))
 
-    unique_equiv_results = []
     with Pool(
         n_workers,
         initializer=init_worker,
-        initargs=(cicy_conf_with_dims, mode, divisor_group),
+        initargs=(cicy_conf_with_dims, mode, divisor_group, is_favour),
     ) as p:
         tasks = [(m, g) for m in matrices_to_check]
-        for res in tqdm(
-            p.imap(check_equivariance, tasks),
-            total=len(tasks),
-            desc=f"  Equivariance (CY {cy}, g={g})",
-            leave=False,
-        ):
-            unique_equiv_results.append(res)
+        unique_equiv_results = list(
+            tqdm(
+                p.imap(check_equivariance, tasks),
+                total=len(tasks),
+                desc=f"  Equivariance (CY {cy}, g={g})",
+                leave=False,
+            )
+        )
 
     # Map results back to unique h_c
     h_c_to_equiv = {h: unique_equiv_results[i] for i, h in enumerate(unique_h_c)}
 
-    # 4. Collect Final Stats
+    # 4. Collect Final Stats (logical OR across each G_X3 and G_X3 x S5 orbit)
     n_total_equiv = sum(1 for e in all_events if h_c_to_equiv[e[0]])
 
     h_g_to_equiv = {}
@@ -450,10 +459,8 @@ def process_manifold(cy, h11, g, db, n_workers, raw_path=None):
     for e in all_events:
         h_c, h_g, h_f = e
         equiv = h_c_to_equiv[h_c]
-        if h_g not in h_g_to_equiv:
-            h_g_to_equiv[h_g] = equiv
-        if h_f not in h_f_to_equiv:
-            h_f_to_equiv[h_f] = equiv
+        h_g_to_equiv[h_g] = h_g_to_equiv.get(h_g, False) or equiv
+        h_f_to_equiv[h_f] = h_f_to_equiv.get(h_f, False) or equiv
 
     n_unique_col_equiv = sum(1 for h in unique_h_c if h_c_to_equiv[h])
     n_unique_geom_equiv = sum(1 for h in unique_h_g if h_g_to_equiv[h])
@@ -464,7 +471,7 @@ def process_manifold(cy, h11, g, db, n_workers, raw_path=None):
     del global_representative_matrices
     gc.collect()
 
-    res_row = {
+    return {
         "cy": cy,
         "h11": h11,
         "g": g,
@@ -478,7 +485,6 @@ def process_manifold(cy, h11, g, db, n_workers, raw_path=None):
         "n_unique_geom_equiv": n_unique_geom_equiv,
         "n_unique_full_equiv": n_unique_full_equiv,
     }
-    return res_row
 
 
 def main():
@@ -517,13 +523,14 @@ def main():
     )
     args = parser.parse_args()
 
-    with open(args.db_path, "r") as f:
+    with open(args.db_path) as f:
         db = json.load(f)
 
     out_csv = args.output_csv
     in_dir = args.input_dir
 
-    os.makedirs(os.path.dirname(out_csv), exist_ok=True)
+    if os.path.dirname(out_csv):
+        os.makedirs(os.path.dirname(out_csv), exist_ok=True)
     raw_files = glob.glob(
         os.path.join(in_dir, "**", "raw_cy_*_h11_*_g_*.jsonl"), recursive=True
     )

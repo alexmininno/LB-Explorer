@@ -15,6 +15,7 @@ Usage:
 Reads K-matrices from the solutions JSON, calls close_with_cpsat on each,
 writes results to closed_<input_stem>.json.
 """
+
 import argparse
 import glob
 import json
@@ -23,7 +24,6 @@ import sys
 import time
 
 import numpy as np
-
 from ortools.sat.python import cp_model
 
 
@@ -85,7 +85,7 @@ class _IncumbentCollector(cp_model.CpSolverSolutionCallback):
                 K[i, a] = self.Value(self._K_vars[i][a])
         try:
             obj = int(self.ObjectiveValue())
-        except Exception:
+        except Exception:  # noqa: BLE001
             obj = None
         self.solutions.append((K, obj, self.WallTime()))
 
@@ -96,7 +96,7 @@ def _sparse_kappa_entries(kappa):
     nz = np.argwhere(kappa != 0)
     for idx in nz:
         i, j, k = int(idx[0]), int(idx[1]), int(idx[2])
-        val = int(round(float(kappa[i, j, k])))
+        val = round(float(kappa[i, j, k]))
         if val != 0:
             yield i, j, k, val
 
@@ -532,7 +532,7 @@ def _build_model(
     if objective_cols is None:
         obj_cols = list(range(rank))
     else:
-        obj_cols = sorted(set(int(c) for c in objective_cols))
+        obj_cols = sorted({int(c) for c in objective_cols})
         for c in obj_cols:
             if not (0 <= c < rank):
                 raise ValueError(f"objective_cols entry {c} out of range [0, {rank})")
@@ -732,7 +732,7 @@ def _finalize_result(
         # Structural-only mode: nothing to verify; pass all through.
         verified = list(collector.solutions)
 
-    verified.sort(key=lambda kv: (kv[1] if kv[1] is not None else 10**18))
+    verified.sort(key=lambda kv: kv[1] if kv[1] is not None else 10**18)
 
     K_list = [K for K, _, _ in verified]
     distances = [obj for _, obj, _ in verified]
@@ -804,8 +804,6 @@ def close_with_cpsat(
       When restricted, an explicit AddDecisionStrategy keeps CP-SAT from
       branching on the excluded columns.
     """
-    import time
-
     t0 = time.time()
     K0_arr = np.asarray(K0, dtype=int)
     h11, rank = K0_arr.shape
@@ -820,9 +818,8 @@ def close_with_cpsat(
         K0_sorted = K0_arr
 
     # When physics args are missing, there is no Stab to encode — downgrade.
-    if kappa is None or c2_tx is None or gamma is None:
-        if stability_mode != "skip":
-            stability_mode = "skip"
+    if (kappa is None or c2_tx is None or gamma is None) and stability_mode != "skip":
+        stability_mode = "skip"
 
     if stability_mode in ("eager", "skip"):
         model, vars_dict = _build_model(
@@ -1009,7 +1006,7 @@ def _verify_all_constraints(
     `m_bound` for backward compat.
     """
     K = np.asarray(K, dtype=int)
-    h11, rank = K.shape
+    _h11, rank = K.shape
     g = int(abs(gamma))
     target = -3 * g
 
@@ -1069,21 +1066,20 @@ def _verify_all_constraints(
     return flags
 
 
-
 def load_geometry(geometry_path, cy_index):
     with open(geometry_path) as f:
         data = json.load(f)
-    match = [c for c in data if c.get('index_in_database') == cy_index]
+    match = [c for c in data if c.get("index_in_database") == cy_index]
     if not match:
-        raise ValueError(f'CY {cy_index} not found in {geometry_path}')
+        raise ValueError(f"CY {cy_index} not found in {geometry_path}")
     geo = match[0]
-    h11 = geo['h11']
+    h11 = geo["h11"]
     kappa = np.zeros((h11, h11, h11), dtype=np.int64)
-    for entry in geo['intersection_numbers']:
+    for entry in geo["intersection_numbers"]:
         if len(entry) == 4:
             i, j, k, val = entry
             kappa[i - 1, j - 1, k - 1] = val
-    c2_tx = np.array(geo['c2_tx'], dtype=np.int64)
+    c2_tx = np.array(geo["c2_tx"], dtype=np.int64)
     return kappa, c2_tx, h11
 
 
@@ -1098,7 +1094,7 @@ def load_solutions(path):
     .json: expects a single JSON array [[K0], [K1], ...].
     .jsonl: one JSON-encoded K-matrix per line.
     """
-    if path.endswith('.jsonl'):
+    if path.endswith(".jsonl"):
         matrices = []
         with open(path) as f:
             for line in f:
@@ -1111,11 +1107,21 @@ def load_solutions(path):
             return json.load(f)
 
 
-def process_file(solutions_path, kappa, c2_tx, gamma,
-                 time_limit=60, max_matrices=None,
-                 stability_mode='eager', workers=8, m_bound=8,
-                 apply_column_lex=False, deadline=None,
-                 tail_col_bound=None, objective_cols=None):
+def process_file(
+    solutions_path,
+    kappa,
+    c2_tx,
+    gamma,
+    time_limit=60,
+    max_matrices=None,
+    stability_mode="eager",
+    workers=8,
+    m_bound=8,
+    apply_column_lex=False,
+    deadline=None,
+    tail_col_bound=None,
+    objective_cols=None,
+):
     """Load solutions JSON/JSONL, run close_with_cpsat on each unique K, return
     list of result dicts plus a `hit_deadline` bool.
 
@@ -1134,7 +1140,7 @@ def process_file(solutions_path, kappa, c2_tx, gamma,
     hit_deadline = False
     for idx, K_list in enumerate(sols):
         if deadline is not None and time.time() >= deadline:
-            print(f'  [deadline reached before idx={idx}; stopping this file]')
+            print(f"  [deadline reached before idx={idx}; stopping this file]")
             hit_deadline = True
             break
         K0 = np.array(K_list, dtype=int)
@@ -1143,8 +1149,8 @@ def process_file(solutions_path, kappa, c2_tx, gamma,
         # Use the same asymmetric Bnd as the solver so K0s with |K0[i,4]|>m_bound
         # are not falsely flagged as failing Bnd.
         pre_flags = _verify_all_constraints(
-            K0, kappa, c2_tx, gamma,
-            m_bound=m_bound, tail_col_bound=tail_col_bound)
+            K0, kappa, c2_tx, gamma, m_bound=m_bound, tail_col_bound=tail_col_bound
+        )
 
         # Clamp per-K0 solver time to the remaining overall budget, if any.
         eff_time_limit = time_limit
@@ -1158,55 +1164,71 @@ def process_file(solutions_path, kappa, c2_tx, gamma,
         t0 = time.time()
         try:
             res = close_with_cpsat(
-                K0, kappa=kappa, c2_tx=c2_tx, gamma=gamma,
-                stability_mode=stability_mode, m_bound=m_bound,
-                time_limit_s=eff_time_limit, workers=workers,
+                K0,
+                kappa=kappa,
+                c2_tx=c2_tx,
+                gamma=gamma,
+                stability_mode=stability_mode,
+                m_bound=m_bound,
+                time_limit_s=eff_time_limit,
+                workers=workers,
                 apply_column_lex=apply_column_lex,
                 tail_col_bound=tail_col_bound,
                 objective_cols=objective_cols,
             )
-        except Exception as e:
-            res = {'status': f'ERROR:{e}', 'K': None, 'distance': None,
-                   'K_list': [], 'distances': [],
-                   'stab_constraints': 0, 'wall_time_s': time.time() - t0}
+        except Exception as e:  # noqa: BLE001
+            res = {
+                "status": f"ERROR:{e}",
+                "K": None,
+                "distance": None,
+                "K_list": [],
+                "distances": [],
+                "stab_constraints": 0,
+                "wall_time_s": time.time() - t0,
+            }
 
-        res_K_list = res.get('K_list', [])
-        res_distances = res.get('distances', [])
+        res_K_list = res.get("K_list", [])
+        res_distances = res.get("distances", [])
 
         out = {
-            'idx': idx,
-            'pre_all_pass': pre_flags['all'],
-            'pre_flags': {k: v for k, v in pre_flags.items() if k != 'all'},
-            'status': res['status'],
-            'distance': res['distance'],
-            'n_verified': len(res_K_list),
-            'wall_time_s': round(res['wall_time_s'], 3),
+            "idx": idx,
+            "pre_all_pass": pre_flags["all"],
+            "pre_flags": {k: v for k, v in pre_flags.items() if k != "all"},
+            "status": res["status"],
+            "distance": res["distance"],
+            "n_verified": len(res_K_list),
+            "wall_time_s": round(res["wall_time_s"], 3),
         }
-        if res['K'] is not None:
-            K_out = res['K']
+        if res["K"] is not None:
+            K_out = res["K"]
             post_flags = _verify_all_constraints(
-                K_out, kappa, c2_tx, gamma,
-                m_bound=m_bound, tail_col_bound=tail_col_bound)
-            out['post_all_pass'] = post_flags['all']
-            out['post_flags'] = {k: v for k, v in post_flags.items() if k != 'all'}
-            out['K'] = K_out.tolist()
-            out['K_list'] = [K.tolist() for K in res_K_list]
-            out['distances'] = list(res_distances)
-            out['wall_times'] = res.get('wall_times', [])
+                K_out,
+                kappa,
+                c2_tx,
+                gamma,
+                m_bound=m_bound,
+                tail_col_bound=tail_col_bound,
+            )
+            out["post_all_pass"] = post_flags["all"]
+            out["post_flags"] = {k: v for k, v in post_flags.items() if k != "all"}
+            out["K"] = K_out.tolist()
+            out["K_list"] = [K.tolist() for K in res_K_list]
+            out["distances"] = list(res_distances)
+            out["wall_times"] = res.get("wall_times", [])
         else:
-            out['post_all_pass'] = False
-            out['post_flags'] = None
-            out['K'] = None
-            out['K_list'] = []
-            out['distances'] = []
-            out['wall_times'] = []
+            out["post_all_pass"] = False
+            out["post_flags"] = None
+            out["K"] = None
+            out["K_list"] = []
+            out["distances"] = []
+            out["wall_times"] = []
 
         print(
-            f'  idx={idx:4d} pre_all={out["pre_all_pass"]!s:5} '
-            f'status={out["status"]:>12} dist={out["distance"]} '
-            f'post_all={out["post_all_pass"]!s:5} '
-            f'n_verified={out["n_verified"]:3d} '
-            f'time={out["wall_time_s"]:.2f}s'
+            f"  idx={idx:4d} pre_all={out['pre_all_pass']!s:5} "
+            f"status={out['status']:>12} dist={out['distance']} "
+            f"post_all={out['post_all_pass']!s:5} "
+            f"n_verified={out['n_verified']:3d} "
+            f"time={out['wall_time_s']:.2f}s"
         )
         results.append(out)
     return results, hit_deadline
@@ -1214,127 +1236,169 @@ def process_file(solutions_path, kappa, c2_tx, gamma,
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--solutions', required=True,
-                    help='glob pattern for solutions_gpu_*.json')
-    ap.add_argument('--geometry', required=True,
-                    help='path to all_geometry_h11_<N>.json')
-    ap.add_argument('--cy_index', type=int, required=True)
-    ap.add_argument('--gamma', type=int, required=True)
-    ap.add_argument('--time_limit', type=int, default=5,
-                    help='per-K0 CP-SAT solver wall-time cap, seconds')
-    ap.add_argument('--total_time_limit', type=int, default=None,
-                    help='whole-run wall-time budget across ALL files and K0s, '
-                         'seconds. Once exceeded, no new K0 is started and '
-                         'whatever results we have are written out. The '
-                         'currently-running K0 is not killed mid-solve; the '
-                         'next K0 simply is not started.')
-    ap.add_argument('--max_matrices', type=int, default=1000)
-    ap.add_argument('--stability_mode', default='lazy',
-                    choices=['lazy', 'eager', 'skip'])
-    ap.add_argument('--workers', type=int, default=8)
-    ap.add_argument('--m_bound', type=int, default=8,
-                    help='domain cap on each K[i,a] (default 8). '
-                         'When --tail_col_bound is set, this applies only to '
-                         'columns 0..rank-2; the LAST column uses tail_col_bound.')
-    ap.add_argument('--tail_col_bound', type=int, default=None,
-                    help='|entry| bound on the LAST column of K (rank-1). '
-                         'Defaults to --m_bound (uniform symmetric box). Set '
-                         'wider (e.g. (rank-1)*m_bound) when K0s have unbounded '
-                         'last col due to engine ignore_bounds=True.')
-    ap.add_argument('--objective_cols', type=int, default=None,
-                    help='Number of leading columns to include in the L1 '
-                         'objective (cols 0..N-1). Defaults to all rank cols. '
-                         'Set to rank-1 to make the last col a "free '
-                         'consequence" of RowSum (Way 2 semantics).')
-    ap.add_argument('--apply_column_lex', action='store_true',
-                    help='break column-permutation symmetry via lex ordering '
-                         '(may be slow in practice; off by default)')
-    ap.add_argument('--output_dir', required=True,
-                    help='where to write closed_*.json')
+    ap.add_argument(
+        "--solutions", required=True, help="glob pattern for solutions_gpu_*.json"
+    )
+    ap.add_argument(
+        "--geometry", required=True, help="path to all_geometry_h11_<N>.json"
+    )
+    ap.add_argument("--cy_index", type=int, required=True)
+    ap.add_argument("--gamma", type=int, required=True)
+    ap.add_argument(
+        "--time_limit",
+        type=int,
+        default=5,
+        help="per-K0 CP-SAT solver wall-time cap, seconds",
+    )
+    ap.add_argument(
+        "--total_time_limit",
+        type=int,
+        default=None,
+        help="whole-run wall-time budget across ALL files and K0s, "
+        "seconds. Once exceeded, no new K0 is started and "
+        "whatever results we have are written out. The "
+        "currently-running K0 is not killed mid-solve; the "
+        "next K0 simply is not started.",
+    )
+    ap.add_argument("--max_matrices", type=int, default=1000)
+    ap.add_argument(
+        "--stability_mode", default="lazy", choices=["lazy", "eager", "skip"]
+    )
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument(
+        "--m_bound",
+        type=int,
+        default=8,
+        help="domain cap on each K[i,a] (default 8). "
+        "When --tail_col_bound is set, this applies only to "
+        "columns 0..rank-2; the LAST column uses tail_col_bound.",
+    )
+    ap.add_argument(
+        "--tail_col_bound",
+        type=int,
+        default=None,
+        help="|entry| bound on the LAST column of K (rank-1). "
+        "Defaults to --m_bound (uniform symmetric box). Set "
+        "wider (e.g. (rank-1)*m_bound) when K0s have unbounded "
+        "last col due to engine ignore_bounds=True.",
+    )
+    ap.add_argument(
+        "--objective_cols",
+        type=int,
+        default=None,
+        help="Number of leading columns to include in the L1 "
+        "objective (cols 0..N-1). Defaults to all rank cols. "
+        'Set to rank-1 to make the last col a "free '
+        'consequence" of RowSum (Way 2 semantics).',
+    )
+    ap.add_argument(
+        "--apply_column_lex",
+        action="store_true",
+        help="break column-permutation symmetry via lex ordering "
+        "(may be slow in practice; off by default)",
+    )
+    ap.add_argument("--output_dir", required=True, help="where to write closed_*.json")
     args = ap.parse_args()
 
     # Resolve objective_cols (count) -> list of indices.
-    objective_cols = (list(range(args.objective_cols))
-                      if args.objective_cols is not None else None)
+    objective_cols = (
+        list(range(args.objective_cols)) if args.objective_cols is not None else None
+    )
 
     paths = sorted(glob.glob(args.solutions))
     if not paths:
-        print(f'no files match: {args.solutions}')
+        print(f"no files match: {args.solutions}")
         sys.exit(1)
-    print(f'Found {len(paths)} solutions file(s).')
+    print(f"Found {len(paths)} solutions file(s).")
 
     kappa, c2_tx, h11 = load_geometry(args.geometry, args.cy_index)
-    print(f'Geometry: CY={args.cy_index} h11={h11} gamma={args.gamma} '
-          f'c2_tx={c2_tx.tolist()}')
+    print(
+        f"Geometry: CY={args.cy_index} h11={h11} gamma={args.gamma} "
+        f"c2_tx={c2_tx.tolist()}"
+    )
 
     run_start = time.time()
-    deadline = (run_start + args.total_time_limit
-                if args.total_time_limit is not None else None)
+    deadline = (
+        run_start + args.total_time_limit if args.total_time_limit is not None else None
+    )
     if deadline is not None:
-        print(f'Total-run deadline: {args.total_time_limit}s budget.')
+        print(f"Total-run deadline: {args.total_time_limit}s budget.")
 
     stopped_early = False
     for solutions_path in paths:
         if deadline is not None and time.time() >= deadline:
-            print(f'[deadline reached; skipping remaining '
-                  f'{len(paths) - paths.index(solutions_path)} file(s)]')
+            print(
+                f"[deadline reached; skipping remaining "
+                f"{len(paths) - paths.index(solutions_path)} file(s)]"
+            )
             stopped_early = True
             break
         stem = os.path.splitext(os.path.basename(solutions_path))[0]
-        print(f'\n--- {os.path.basename(solutions_path)} ---')
+        print(f"\n--- {os.path.basename(solutions_path)} ---")
         try:
             results, hit_deadline = process_file(
-                solutions_path, kappa, c2_tx, args.gamma,
-                time_limit=args.time_limit, max_matrices=args.max_matrices,
-                stability_mode=args.stability_mode, workers=args.workers,
-                m_bound=args.m_bound, apply_column_lex=args.apply_column_lex,
+                solutions_path,
+                kappa,
+                c2_tx,
+                args.gamma,
+                time_limit=args.time_limit,
+                max_matrices=args.max_matrices,
+                stability_mode=args.stability_mode,
+                workers=args.workers,
+                m_bound=args.m_bound,
+                apply_column_lex=args.apply_column_lex,
                 deadline=deadline,
                 tail_col_bound=args.tail_col_bound,
                 objective_cols=objective_cols,
             )
-        except Exception as e:
-            print(f'  ERROR processing file: {e}')
+        except Exception as e:  # noqa: BLE001
+            print(f"  ERROR processing file: {e}")
             continue
         if hit_deadline:
             stopped_early = True
 
         out_dir = args.output_dir
         os.makedirs(out_dir, exist_ok=True)
-        out_path = os.path.join(out_dir, f'closed_{stem}.json')
+        out_path = os.path.join(out_dir, f"closed_{stem}.json")
         payload = {
-            'source': solutions_path,
-            'cy_index': args.cy_index, 'gamma': args.gamma, 'h11': h11,
-            'time_limit_s': args.time_limit,
-            'total_time_limit_s': args.total_time_limit,
-            'stopped_by_deadline': hit_deadline,
-            'stability_mode': args.stability_mode,
-            'm_bound': args.m_bound,
-            'tail_col_bound': args.tail_col_bound,
-            'objective_cols': args.objective_cols,
-            'apply_column_lex': args.apply_column_lex,
-            'results': results,
+            "source": solutions_path,
+            "cy_index": args.cy_index,
+            "gamma": args.gamma,
+            "h11": h11,
+            "time_limit_s": args.time_limit,
+            "total_time_limit_s": args.total_time_limit,
+            "stopped_by_deadline": hit_deadline,
+            "stability_mode": args.stability_mode,
+            "m_bound": args.m_bound,
+            "tail_col_bound": args.tail_col_bound,
+            "objective_cols": args.objective_cols,
+            "apply_column_lex": args.apply_column_lex,
+            "results": results,
         }
-        with open(out_path, 'w') as f:
+        with open(out_path, "w") as f:
             json.dump(payload, f)
         n = len(results)
-        n_pre = sum(1 for r in results if r['pre_all_pass'])
-        n_post = sum(1 for r in results if r['post_all_pass'])
-        n_feasible = sum(1 for r in results
-                         if r['status'] in ('OPTIMAL', 'FEASIBLE'))
-        n_verified_total = sum(r['n_verified'] for r in results)
-        print(f'  --> {out_path}')
-        print(f'  unique={n}  pre_8/8={n_pre}  solver_feasible={n_feasible}'
-              f'  post_8/8={n_post}  verified_total={n_verified_total}')
+        n_pre = sum(1 for r in results if r["pre_all_pass"])
+        n_post = sum(1 for r in results if r["post_all_pass"])
+        n_feasible = sum(1 for r in results if r["status"] in ("OPTIMAL", "FEASIBLE"))
+        n_verified_total = sum(r["n_verified"] for r in results)
+        print(f"  --> {out_path}")
+        print(
+            f"  unique={n}  pre_8/8={n_pre}  solver_feasible={n_feasible}"
+            f"  post_8/8={n_post}  verified_total={n_verified_total}"
+        )
         if stopped_early:
             break
 
     total_elapsed = time.time() - run_start
     if stopped_early:
-        print(f'\n[Stopped early after {total_elapsed:.1f}s due to '
-              f'--total_time_limit={args.total_time_limit}s]')
+        print(
+            f"\n[Stopped early after {total_elapsed:.1f}s due to "
+            f"--total_time_limit={args.total_time_limit}s]"
+        )
     else:
-        print(f'\n[Finished all files in {total_elapsed:.1f}s]')
+        print(f"\n[Finished all files in {total_elapsed:.1f}s]")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

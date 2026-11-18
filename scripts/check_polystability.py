@@ -7,23 +7,21 @@ exists a Kahler parameter vector t > 0 such that sum_a (t^T M_a t)^2 = 0.
 Assumes c_1(V) = 0 for all evaluated matrices.
 """
 
-import os
-import sys
+import argparse
 import glob
 import json
-import orjson
-import numpy as np
-import sympy as sp
-import re
-import argparse
-import hashlib
 import multiprocessing as mp
-from functools import partial
-import torch
-from tqdm import tqdm
+import os
+import re
 from collections import defaultdict
+
+import numpy as np
+import orjson
+import sympy as sp
+import torch
 from check_equivariance import build_symmetry_group
-from scipy.optimize import minimize, linprog
+from scipy.optimize import minimize
+from tqdm import tqdm
 
 
 def parse_polynomial_to_tensor(poly_str, h11):
@@ -38,7 +36,7 @@ def parse_polynomial_to_tensor(poly_str, h11):
         return np.zeros((h11, h11, h11))
 
     # Sympy symbols handles 1 or multiple automatically as a tuple when using colon
-    J_vars = sp.symbols(f"J_1:{h11+1}")
+    J_vars = sp.symbols(f"J_1:{h11 + 1}")
 
     expr = sp.expand(sp.sympify(s))
     kappa = np.zeros((h11, h11, h11))
@@ -135,7 +133,6 @@ def run_hybrid_pytorch_scipy(unique_matrices, kappa, h11, workers=1, seed=42):
 
     for m_start in range(0, N, matrix_chunk_size):
         m_end = min(m_start + matrix_chunk_size, N)
-        current_N = m_end - m_start
 
         K_chunk = K_t[m_start:m_end]
 
@@ -150,7 +147,7 @@ def run_hybrid_pytorch_scipy(unique_matrices, kappa, h11, workers=1, seed=42):
 
         if num_matrix_chunks > 1 and (m_start // matrix_chunk_size + 1) % 10 == 0:
             print(
-                f"      - Processed chunk {m_start//matrix_chunk_size + 1}/{num_matrix_chunks}"
+                f"      - Processed chunk {m_start // matrix_chunk_size + 1}/{num_matrix_chunks}"
             )
 
     best_t_np = best_t.cpu().numpy()
@@ -228,7 +225,7 @@ def process_file(filepath, db, workers):
             for line in f:
                 if line.strip():
                     matrices.append(orjson.loads(line))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"[!] Error reading {filepath}: {e}")
         return
 
@@ -254,7 +251,7 @@ def process_file(filepath, db, workers):
                 best_full = full_key
         canonical_to_originals[best_full].append(mat)
 
-    unique_matrices = [list(zip(*k)) for k in canonical_to_originals.keys()]
+    unique_matrices = [list(zip(*k)) for k in canonical_to_originals]
 
     print(
         f"[*] Reduced from {len(matrices)} to {len(unique_matrices)} unique canonical matrices."
@@ -263,7 +260,7 @@ def process_file(filepath, db, workers):
         f"[*] Checking exact polystability for {len(unique_matrices)} canonical matrices..."
     )
 
-    print(f"[*] Running Hybrid PyTorch-SciPy exact root finder...")
+    print("[*] Running Hybrid PyTorch-SciPy exact root finder...")
     stable_mask = run_hybrid_pytorch_scipy(unique_matrices, kappa, h11, workers=workers)
 
     stable_matrices = []
@@ -277,7 +274,7 @@ def process_file(filepath, db, workers):
             f.write(orjson.dumps(mat) + b"\n")
 
     print(
-        f"[+] Found {len(stable_matrices)} stable solutions ({(len(stable_matrices)/len(matrices))*100:.2f}%)."
+        f"[+] Found {len(stable_matrices)} stable solutions ({(len(stable_matrices) / len(matrices)) * 100:.2f}%)."
     )
     print(f"[+] Saved stable solutions to: {out_path}\n")
 
@@ -327,7 +324,7 @@ def main():
         )
 
     # Sort the list to guarantee deterministic processing order
-    filepaths = sorted(list(set(filepaths)))
+    filepaths = sorted(set(filepaths))
 
     if not filepaths:
         print("No files found to process.")

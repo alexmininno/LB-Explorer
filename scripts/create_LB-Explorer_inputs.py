@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-import os
-import json
 import argparse
-import numpy as np
+import json
+import os
 import re
+
+import numpy as np
 import sympy as sp
+
 
 def parse_polynomial_to_tensor(poly_str, h11):
     if h11 == 0:
@@ -16,7 +18,7 @@ def parse_polynomial_to_tensor(poly_str, h11):
     if not s.strip() or s.strip() == "0":
         return np.zeros((h11, h11, h11))
 
-    J_vars = sp.symbols(f"J_1:{h11+1}")
+    J_vars = sp.symbols(f"J_1:{h11 + 1}")
     expr = sp.expand(sp.sympify(s))
     kappa = np.zeros((h11, h11, h11))
 
@@ -35,10 +37,23 @@ def parse_polynomial_to_tensor(poly_str, h11):
                     kappa[k, j, i] = val
     return kappa
 
+
 def main():
-    parser = argparse.ArgumentParser(description="Generate LB-Explorer inputs from full CICY database")
-    parser.add_argument("--db_path", type=str, default="databases/full_cicy_database.json", help="Path to input full_cicy_database.json (default: databases/full_cicy_database.json)")
-    parser.add_argument("--output_dir", type=str, default="cy_geometry_exports", help="Directory to save generated geometry inputs (default: cy_geometry_exports)")
+    parser = argparse.ArgumentParser(
+        description="Generate LB-Explorer inputs from full CICY database"
+    )
+    parser.add_argument(
+        "--db_path",
+        type=str,
+        default="databases/full_cicy_database.json",
+        help="Path to input full_cicy_database.json (default: databases/full_cicy_database.json)",
+    )
+    parser.add_argument(
+        "--output_dir",
+        type=str,
+        default="cy_geometry_exports",
+        help="Directory to save generated geometry inputs (default: cy_geometry_exports)",
+    )
     args = parser.parse_args()
 
     if not os.path.exists(args.db_path):
@@ -63,26 +78,26 @@ def main():
         poly_str = entry.get("Ring", entry.get("intersecting_polynomial", "0"))
         poly_str = str(poly_str)
         kappa = parse_polynomial_to_tensor(poly_str, h11)
-        
+
         intersection_numbers = []
         for i in range(h11):
             for j in range(i, h11):
                 for k in range(j, h11):
                     val = kappa[i, j, k]
                     if val != 0:
-                        intersection_numbers.append([i+1, j+1, k+1, int(val)])
+                        intersection_numbers.append([i + 1, j + 1, k + 1, int(val)])
 
-        gammas = entry.get("gamma", [])
+        gammas = entry.get("Gamma Order", entry.get("gamma", []))
         if not gammas:
             fas = entry.get("Mapped Freely Acting Symmetries", [])
-            gammas = sorted(list(set([s[1] for s in fas]))) if fas else [1]
+            gammas = sorted({s[1] for s in fas}) if fas else [1]
 
         geo_data = {
             "index_in_database": cy_id,
             "gamma": gammas,
             "h11": h11,
             "intersection_numbers": intersection_numbers,
-            "c2_tx": c2_tx
+            "c2_tx": c2_tx,
         }
 
         if h11 not in manifolds_by_h11:
@@ -93,8 +108,9 @@ def main():
         out_path = os.path.join(args.output_dir, f"all_geometry_h11_{h11}.json")
         with open(out_path, "w") as f:
             json.dump(data_list, f, indent=4)
-    
+
     print(f"[*] Successfully generated inputs in {args.output_dir}")
+
 
 if __name__ == "__main__":
     main()

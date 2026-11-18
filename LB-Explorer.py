@@ -19,19 +19,20 @@
 #   plot_h11_<h11>_idx_<cy_index>[_<run_id>].png                 — training curves
 # =============================================================================
 
-import numpy as np
-import torch
-import torch.nn as nn
-import torch.optim as optim
+import argparse
+import gc
 import itertools
 import json
 import os
-import argparse
-import matplotlib.pyplot as plt
-import time
 import random
-import gc
+import sys
+import time
 from collections import defaultdict
+
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+from torch import nn, optim
 
 torch.set_float32_matmul_precision("high")  # enable TF32 tensor cores on A100/H100
 
@@ -158,7 +159,7 @@ class GPUValidator(nn.Module):
 
         self.base_max = 1.0
         self.bonus_max = (
-            5.0 if not hasattr(self, "use_bonus") or getattr(self, "use_bonus") else 0.0
+            5.0 if not hasattr(self, "use_bonus") or self.use_bonus else 0.0
         )
 
     def _compute_indices(self, matrix):
@@ -382,7 +383,7 @@ def canonicalize_columns(K):
     Sort key per column: a polynomial hash with row-dependent base. No
     collisions as long as `base` > 2*m_bound+1 (and base**(h11-1) fits float64).
     """
-    B, h11, rank = K.shape
+    _B, h11, _rank = K.shape
     base = 64  # > 2*m_bound+1 (typical m_bound=8 → range = 17 < 64)
     offset = base // 2
     powers = base ** torch.arange(h11 - 1, -1, -1, dtype=torch.float64, device=K.device)
@@ -547,7 +548,7 @@ class DecoderExplorer(nn.Module):
 
 
 def save_training_plots(history, metrics_history, filename):
-    episodes = range(0, len(history))
+    episodes = range(len(history))
     if not episodes:
         return
 
@@ -557,7 +558,7 @@ def save_training_plots(history, metrics_history, filename):
         box = np.ones(box_pts) / box_pts
         return np.convolve(y, box, mode="same")
 
-    fig, ax1 = plt.subplots(figsize=(12, 8))
+    _fig, ax1 = plt.subplots(figsize=(12, 8))
 
     def get_metric(key):
         data = metrics_history[key]
@@ -773,9 +774,6 @@ def train_ppo_gpu(
     ]
     metrics_history = defaultdict(list)
 
-    # Count carried forward from resume (no matrices kept in memory)
-    found_count = found_count
-
     start_episode = 0
     elapsed_time_prior = 0.0
     session_start_time = time.time()
@@ -838,7 +836,7 @@ def train_ppo_gpu(
                 [],
             )
 
-            with torch.no_grad():
+            with torch.no_grad():  # noqa: SIM117
                 with torch.autocast(device_type=device.type, dtype=torch.bfloat16):
                     for step in range(env.MATRIX_SIZE):
                         current_input = states[:, : step + 1].clone()
@@ -928,9 +926,10 @@ def train_ppo_gpu(
                         )
                     )
                 # Single write per file (not per matrix)
-                with open(solutions_path, "a") as f_mat, open(
-                    solutions_meta_path, "a"
-                ) as f_meta:
+                with (
+                    open(solutions_path, "a") as f_mat,
+                    open(solutions_meta_path, "a") as f_meta,
+                ):
                     f_mat.write("\n".join(mat_lines) + "\n")
                     f_meta.write("\n".join(meta_lines) + "\n")
                 found_count += len(valid_Ks)
@@ -1422,12 +1421,12 @@ if __name__ == "__main__":
 
     all_manifolds = load_geometry_data(args.h11, dir_path=args.db_dir)
     if not all_manifolds:
-        exit()
+        sys.exit()
     geometry_data = next(
         (m for m in all_manifolds if m["index_in_database"] == args.cy_index), None
     )
     if geometry_data is None:
-        exit()
+        sys.exit()
     # Gamma (γ) is the topological invariant that sets the target chiral index sum (-3γ).
     # If --gamma is passed explicitly, use it. Otherwise fall back to the first value in
     # the geometry JSON's 'gamma' list (the manifold's natural gamma from the database).
@@ -1469,7 +1468,7 @@ if __name__ == "__main__":
     plot_filename = os.path.join(out_dir, f"plot_{stem}.png")
 
     if args.plot_only:
-        exit()
+        sys.exit()
 
     # Resume: count lines in existing JSONL files (don't load matrices into memory)
     def _count_lines(path):
@@ -1487,7 +1486,7 @@ if __name__ == "__main__":
     # Verify meta file is in sync; truncate if meta has extra lines
     n_mat = _count_lines(solutions_path)
     n_meta = _count_lines(solutions_meta_path)
-    if n_meta > n_mat and n_mat > 0:
+    if n_meta > n_mat > 0:
         print(
             f"[!] solutions: meta has {n_meta} lines but matrix has {n_mat}. Truncating meta."
         )
@@ -1516,7 +1515,7 @@ if __name__ == "__main__":
     try:
         print("[*] Compiling GPUValidator into Triton kernel...")
         validator = torch.compile(validator)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"[*] torch.compile() unavailable: {e}")
 
     # Buffer hashes the FULL canonicalized K (h11*rank ints), not the token sequence.
@@ -1537,7 +1536,7 @@ if __name__ == "__main__":
     try:
         print("[*] Compiling DecoderExplorer...")
         model = torch.compile(model)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f"[*] torch.compile() for model unavailable: {e}")
 
     # If --resume is NOT set and a checkpoint file already exists, delete it so training
@@ -1552,7 +1551,7 @@ if __name__ == "__main__":
     print(f"  MANIFOLD: CY #{args.cy_index}  (h11={args.h11})")
     print(f"  Seed: {args.seed}  |  Device: {args.device}")
     print(sep)
-    print(f"Model Architecture: DecoderExplorer")
+    print("Model Architecture: DecoderExplorer")
     print(f" - Parameters:       {num_params:,}")
     print(f" - Embedding Dim:    {args.embedding_dim}")
     print(f" - Num Heads:        {args.num_heads}")
@@ -1560,7 +1559,7 @@ if __name__ == "__main__":
     print(f" - Sequence Length:  {env.MATRIX_SIZE}  (h11 x (rank-1) tokens)")
     print(f" - Action Dim:       {env.ACTION_DIM}   (2 x m_bound + 1 tokens)")
     print(dash)
-    print(f"Environment Config:")
+    print("Environment Config:")
     print(f" - H11:              {args.h11}")
     print(f" - CY Index:         {args.cy_index}")
     print(f" - Gamma:            {target_gamma}")
@@ -1569,14 +1568,14 @@ if __name__ == "__main__":
     print(f" - Ignore Bounds:    {args.ignore_bounds}")
     print(f" - Use Bonus:        {args.use_bonus}")
     print(dash)
-    print(f"Reward Weights:")
+    print("Reward Weights:")
     print(
         f" - Anom:  {args.anom_weight:<5} | Stab: {args.stab_weight:<5} | Sum:  {args.sum_weight}"
     )
     print(
         f" - Rng:   {args.rng_weight:<5} | Pair: {args.pair_weight:<5} | Bnd:  {args.bnd_weight}"
     )
-    print(f"Reward Coefficients:")
+    print("Reward Coefficients:")
     print(
         f" - Anom:  {args.anom_coef:<5} | Stab: {args.stab_coef:<5} | Sum:  {args.sum_coef}"
     )
@@ -1587,9 +1586,9 @@ if __name__ == "__main__":
         n for n, v in coefs.items() if v > 0 and not (n == "bnd" and args.ignore_bounds)
     ]
     print(f" - Active constraints (nonzero coef): {_active}")
-    print(f" - Save gate requires all active constraints + Ntr to pass.")
+    print(" - Save gate requires all active constraints + Ntr to pass.")
     print(dash)
-    print(f"Training Config:")
+    print("Training Config:")
     print(f" - Run ID:           {args.run_id if args.run_id else '(none)'}")
     print(f" - Episodes:         {args.episodes:,}")
     print(f" - Batch Size:       {args.batch_size}")

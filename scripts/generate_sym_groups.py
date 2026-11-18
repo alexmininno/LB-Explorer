@@ -1,12 +1,18 @@
+import argparse
 import ast
+import json
+import os
 import re
-import sympy as sp
 from collections import defaultdict
+
+import sympy as sp
+
 try:
-    from sage.all import Graph, SymmetricGroup, gap, Matrix
+    from sage.all import Graph, Matrix, SymmetricGroup, gap
 except ImportError:
     # Handle gracefully so --help can still be accessed
     Graph = SymmetricGroup = gap = Matrix = None
+
 
 def get_topological_symmetry(c2_vector, kappa_tensor):
     n = len(c2_vector)
@@ -29,7 +35,7 @@ def get_topological_symmetry(c2_vector, kappa_tensor):
             for k in range(j, n):
                 val = kappa_tensor[i][j][k]
                 if val != 0:
-                    node_name = f"tensor_{i+1}_{j+1}_{k+1}"
+                    node_name = f"tensor_{i + 1}_{j + 1}_{k + 1}"
                     G.add_vertex(node_name)
                     kappa_groups[val].append(node_name)
 
@@ -75,44 +81,46 @@ def get_configuration_symmetry(matrix_data):
     M = Matrix(matrix_data)
     num_rows = M.nrows()
     num_cols = M.ncols()
-    
+
     if num_rows == 0 or num_cols == 0:
         return 1, "1", []
-        
+
     row_nodes = list(range(1, num_rows + 1))
     col_nodes = list(range(num_rows + 1, num_rows + num_cols + 1))
-    
+
     G = Graph(multiedges=False)
     G.add_vertices(row_nodes)
     G.add_vertices(col_nodes)
-    
+
     for i in range(num_rows):
         for j in range(num_cols):
-            if M[i,j] > 0:
-                G.add_edge(row_nodes[i], col_nodes[j], label=int(M[i,j]))
-                
-    full_group = G.automorphism_group(edge_labels=True, partition=[row_nodes, col_nodes])
-    
+            if M[i, j] > 0:
+                G.add_edge(row_nodes[i], col_nodes[j], label=int(M[i, j]))
+
+    full_group = G.automorphism_group(
+        edge_labels=True, partition=[row_nodes, col_nodes]
+    )
+
     S_row = SymmetricGroup(num_rows)
     row_gens = []
-    
+
     for g in full_group.gens():
         restricted_mapping = [g(i) for i in row_nodes]
         row_gens.append(S_row(restricted_mapping))
-        
+
     if not row_gens:
         row_group = S_row.subgroup([S_row.one()])
     else:
         row_group = S_row.subgroup(row_gens)
-        
+
     order = row_group.order()
     structure = "1" if order == 1 else str(gap(row_group).StructureDescription())
-    
+
     generators = row_group.gens()
     explicit_gens = [gen.cycle_tuples() for gen in generators]
     if not explicit_gens or (len(explicit_gens) == 1 and not explicit_gens[0]):
         explicit_gens = []
-        
+
     return int(order), structure, explicit_gens
 
 
@@ -126,7 +134,7 @@ def parse_polynomial_to_tensor(poly_str, h11):
     if not s.strip() or s.strip() == "0":
         return [[[0 for _ in range(h11)] for _ in range(h11)] for _ in range(h11)]
 
-    J_vars = sp.symbols(f"J_1:{h11+1}")
+    J_vars = sp.symbols(f"J_1:{h11 + 1}")
     if h11 == 1:
         J_vars = (J_vars,)
 
@@ -176,14 +184,18 @@ def process_row(row):
         order_conf = 1
         structure_conf = "1"
         generators_conf = []
-        discrete_sym_conf = [] # Not directly available in the 7-column CSV
-        
+        discrete_sym_conf = []  # Not directly available in the 7-column CSV
+
         if len(row) > 6:
             try:
                 conf_matrix = ast.literal_eval(row[6])
-                order_conf, structure_conf, generators_conf = get_configuration_symmetry(conf_matrix)
-            except Exception:
-                pass
+                order_conf, structure_conf, generators_conf = (
+                    get_configuration_symmetry(conf_matrix)
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"[!] Warning: configuration symmetry failed for CY {cy_id}: {exc}"
+                )
 
         return {
             "CY": cy_id,
@@ -200,21 +212,32 @@ def process_row(row):
             "group_order_conf": order_conf,
             "group_generators_conf": generators_conf,
         }
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         return {"CY": row[0] if len(row) > 0 else "Unknown", "error": str(e)}
 
-import argparse
-import json
-import os
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate topological and configuration symmetry groups for CICYs. NOTE: Running this script requires SageMath to be installed on your system.")
-    parser.add_argument("--db_path", type=str, default="databases/full_cicy_database.json", help="Path to input CICY database JSON (default: databases/full_cicy_database.json)")
-    parser.add_argument("--output_path", type=str, default="databases/cicy_symmetries.json", help="Path to save output JSON with symmetries (default: databases/cicy_symmetries.json)")
+    parser = argparse.ArgumentParser(
+        description="Generate topological and configuration symmetry groups for CICYs. NOTE: Running this script requires SageMath to be installed on your system."
+    )
+    parser.add_argument(
+        "--db_path",
+        type=str,
+        default="databases/full_cicy_database.json",
+        help="Path to input CICY database JSON (default: databases/full_cicy_database.json)",
+    )
+    parser.add_argument(
+        "--output_path",
+        type=str,
+        default="databases/cicy_symmetries.json",
+        help="Path to save output JSON with symmetries (default: databases/cicy_symmetries.json)",
+    )
     args = parser.parse_args()
 
     if Graph is None:
-        print("CRITICAL ERROR: SageMath is not installed or accessible in this environment.")
+        print(
+            "CRITICAL ERROR: SageMath is not installed or accessible in this environment."
+        )
         print("Please run this script using a SageMath python environment.")
         return
 
@@ -235,17 +258,26 @@ def main():
         poly_str = entry.get("Ring", entry.get("intersecting_polynomial", "0"))
         discrete_sym = entry.get("discrete_symmetries", [])
         conf_matrix = entry.get("Conf", [])
-        
-        row = [cy_id, h11, h21, str(c2_vector), poly_str, str(discrete_sym), str(conf_matrix)]
+
+        row = [
+            cy_id,
+            h11,
+            h21,
+            str(c2_vector),
+            poly_str,
+            str(discrete_sym),
+            str(conf_matrix),
+        ]
         res = process_row(row)
         if res:
             results.append(res)
-            
+
     os.makedirs(os.path.dirname(args.output_path), exist_ok=True)
     with open(args.output_path, "w") as f:
         json.dump(results, f, indent=4)
-        
+
     print(f"[*] Processed {len(results)} entries. Saved to {args.output_path}")
+
 
 if __name__ == "__main__":
     main()

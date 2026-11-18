@@ -141,7 +141,6 @@ python LB-Explorer.py \
     --m_bound 8 \
     --stability_range 2 \
     --use_minibatches \
-    --no_bonus \
     --run_id h11_5_g2__cy7447__s42 \
     --output_dir sol_runs_h11_5_g2__cy7447__s42
 ```
@@ -161,7 +160,6 @@ python LB-Explorer.py \
     --m_bound 8 \
     --stability_range 2 \
     --use_minibatches \
-    --no_bonus \
     --sum_coef 0 \
     --run_id h11_5_g2__cy7447__s42 \
     --output_dir sol_runs_h11_5_g2__cy7447__s42
