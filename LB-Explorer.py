@@ -204,11 +204,11 @@ class GPUValidator(nn.Module):
 
         # --- 2. ANOMALY CANCELLATION ---
         # Physics requirement: c2(V) ≤ c2(TX) component-wise (tadpole cancellation).
-        # c2(V)_i = (1/2) κ_{ijk} Σ_a K^j_a K^k_a  — second Chern class of the bundle.
+        # c2(V)_i = -(1/2) κ_{ijk} Σ_a K^j_a K^k_a  — second Chern class of the bundle.
         # Violation is the positive part of (c2(V) - c2(TX)); we sum over divisors.
         # cont score uses a log-barrier that approaches 1 as error → 0 and 0 as error → ∞.
         dot_jk = torch.einsum("bja, bka -> bjk", K, K)
-        c2_V = 0.5 * torch.einsum("ijk, bjk -> bi", self.kappa, dot_jk)
+        c2_V = -0.5 * torch.einsum("ijk, bjk -> bi", self.kappa, dot_jk)
         anom_violation = torch.clamp(c2_V - self.c2_tx.unsqueeze(0), min=0)
         total_anom_error = anom_violation.mean(dim=1)
         anom_cont = 1.0 / (1.0 + self.weights["anom"] * torch.log1p(total_anom_error))
