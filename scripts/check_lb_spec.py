@@ -577,9 +577,16 @@ def process_manifold(
 
     if out_csv_dir is None:
         out_csv_dir = "Analysis_Plots/Spectrum"
-    out_csv = os.path.join(
-        out_csv_dir, f"histogram_stats_spec_cy_{cy}_h11_{h11}_g_{g}.csv"
+    src_m = (
+        re.search(r"raw_src_cy_(\d+)_tgt_", os.path.basename(raw_path))
+        if raw_path
+        else None
     )
+    if src_m:
+        spec_fname = f"histogram_stats_spec_src_cy_{src_m.group(1)}_tgt_cy_{cy}_h11_{h11}_g_{g}.csv"
+    else:
+        spec_fname = f"histogram_stats_spec_cy_{cy}_h11_{h11}_g_{g}.csv"
+    out_csv = os.path.join(out_csv_dir, spec_fname)
     os.makedirs(os.path.dirname(out_csv), exist_ok=True)
     pd.DataFrame([res_row]).to_csv(out_csv, index=False)
     print(f"  Saved results to {out_csv}")
@@ -668,7 +675,7 @@ def main():
                 matched_files = sorted(
                     glob.glob(
                         os.path.join(
-                            in_dir, "**", f"raw_cy_{cy_id}_h11_{h11}_g_{g}.jsonl"
+                            in_dir, "**", f"raw_*cy_{cy_id}_h11_{h11}_g_{g}.jsonl"
                         ),
                         recursive=True,
                     )
@@ -690,12 +697,12 @@ def main():
         gamma_suffix = f"g_{args.gamma}" if args.gamma else "g_*"
         raw_files = sorted(
             glob.glob(
-                os.path.join(in_dir, "**", f"raw_cy_*_h11_*_{gamma_suffix}.jsonl"),
+                os.path.join(in_dir, "**", f"raw_*cy_*_h11_*_{gamma_suffix}.jsonl"),
                 recursive=True,
             )
         )
         for f in raw_files:
-            m = re.search(r"raw_cy_(\d+)_h11_(\d+)_g_(\d+)", f)
+            m = re.search(r"cy_(\d+)_h11_(\d+)_g_(\d+)", os.path.basename(f))
             if m:
                 process_manifold(
                     int(m.group(1)),

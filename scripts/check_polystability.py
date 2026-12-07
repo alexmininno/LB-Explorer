@@ -190,7 +190,7 @@ def process_file(filepath, db, workers):
         print(f"[*] Skipping {basename} as output already exists.")
         return
 
-    m1 = re.search(r"raw_cy_(\d+)_h11_(\d+)", basename)
+    m1 = re.search(r"(?:raw_src_cy_\d+_tgt_|raw_)cy_(\d+)_h11_(\d+)", basename)
     m2 = re.search(r"__cy(\d+)__", basename)
     h_match = re.search(r"h11_(\d+)", basename)
 
@@ -320,7 +320,7 @@ def main():
     else:
         in_dir = args.input_dir
         filepaths = glob.glob(
-            os.path.join(in_dir, "**", "raw_cy_*.jsonl"), recursive=True
+            os.path.join(in_dir, "**", "raw_*cy_*.jsonl"), recursive=True
         )
 
     # Sort the list to guarantee deterministic processing order

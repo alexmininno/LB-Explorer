@@ -250,12 +250,12 @@ def verify_all(args):
         print(f"[!] Database {args.db_path} not found.")
         return
 
-    search_pattern = os.path.join(args.input_dir, "**", "raw_cy_*_h11_*_g_*.jsonl")
+    search_pattern = os.path.join(args.input_dir, "**", "raw_*cy_*_h11_*_g_*.jsonl")
     files = glob.glob(search_pattern, recursive=True)
 
     groups = defaultdict(list)
     for f in files:
-        m = re.search(r"raw_cy_(\d+)_h11_(\d+)_g_(\d+)", f)
+        m = re.search(r"cy_(\d+)_h11_(\d+)_g_(\d+)", os.path.basename(f))
         if m:
             cy = int(m.group(1))
             h11 = int(m.group(2))
@@ -263,7 +263,7 @@ def verify_all(args):
             groups[(cy, h11, gamma)].append(f)
 
     if not groups:
-        print(f"No raw_cy_*.jsonl files found in {args.input_dir}.")
+        print(f"No raw_*cy_*.jsonl files found in {args.input_dir}.")
         return
 
     tasks = []

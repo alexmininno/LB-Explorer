@@ -2,6 +2,10 @@
 
 This repository contains the code and tools necessary to reproduce the findings of the paper [arXiv:2607.00078](https://arxiv.org/abs/2607.00078).
 
+> [!TIP]
+> **Scan Ensembles & Table Reproduction (`results_2607.00078/`):**
+> All pre-computed summary `.csv` files, SHA-256 checksums, a one-command GitHub Release archive downloader (`download_solutions.py`) for the four scan datasets (`Sol_Runs`, `Sol_Runs_CP`, `Sol_Runs_Extra`, `Sol_Runs_TL`), and exact CLI commands to reproduce the tables and post-processing analyses of [arXiv:2607.00078](https://arxiv.org/abs/2607.00078) are provided in [`results_2607.00078/README.md`](results_2607.00078/README.md).
+
 ## Installation and Requirements
 
 The primary environment for running the explorer and its evaluation scripts is defined by `requirements.txt`.

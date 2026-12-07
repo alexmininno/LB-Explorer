@@ -183,7 +183,7 @@ def scan_and_canonicalise_worker(args):
     """Worker to read a chunk of the JSONL file, canonicalise, and return hashes."""
     file_path, start_line, end_line, gSym = args
 
-    events = []  # (h_c, h_g, h_f)
+    events = []  # (h_raw, h_c, h_g, h_f)
     representative_matrices = {}  # h_c -> matrix
 
     try:
@@ -193,6 +193,8 @@ def scan_and_canonicalise_worker(args):
                     continue
                 if i >= end_line:
                     break
+                if not line.strip():
+                    continue
 
                 m_raw = orjson.loads(line)
                 # Convert to 5 x h11
@@ -200,10 +202,11 @@ def scan_and_canonicalise_worker(args):
                 m_list = m_np.tolist()
 
                 # Canonicalise
+                h_raw = stable_hash(tuple(tuple(r) for r in m_list))
                 ck, gk, fk = canonicalise(m_list, gSym)
                 h_c, h_g, h_f = stable_hash(ck), stable_hash(gk), stable_hash(fk)
 
-                events.append((h_c, h_g, h_f))
+                events.append((h_raw, h_c, h_g, h_f))
                 if h_c not in representative_matrices:
                     representative_matrices[h_c] = m_list
 
@@ -388,7 +391,20 @@ def process_manifold(cy, h11, g, db, n_workers, raw_path=None):
 
     if line_count == 0:
         print("  No matrices found in raw file.")
-        return None
+        return {
+            "cy": cy,
+            "h11": h11,
+            "g": g,
+            "mode": mode,
+            "n_total": 0,
+            "n_unique_col": 0,
+            "n_unique_geom": 0,
+            "n_unique_full": 0,
+            "n_total_equiv": 0,
+            "n_unique_col_equiv": 0,
+            "n_unique_geom_equiv": 0,
+            "n_unique_full_equiv": 0,
+        }
 
     gSym, _ = build_symmetry_group(cy, db)
 
@@ -399,16 +415,20 @@ def process_manifold(cy, h11, g, db, n_workers, raw_path=None):
     for i in range(0, line_count, batch_size):
         scan_args.append((raw_path, i, min(i + batch_size, line_count), gSym))
 
-    all_events = []  # (h_c, h_g, h_f)
+    raw_event_map = {}  # h_raw -> (h_c, h_g, h_f)
     global_representative_matrices = {}  # h_c -> matrix
 
     with Pool(n_workers) as p:
         for events, reps in p.imap_unordered(scan_and_canonicalise_worker, scan_args):
-            all_events.extend(events)
+            for h_raw, h_c, h_g, h_f in events:
+                if h_raw not in raw_event_map:
+                    raw_event_map[h_raw] = (h_c, h_g, h_f)
             for h_c, m in reps.items():
                 if h_c not in global_representative_matrices:
                     global_representative_matrices[h_c] = m
 
+    all_events = list(raw_event_map.values())
+    del raw_event_map
     gc.collect()
 
     # 2. Extract Stats
@@ -532,7 +552,7 @@ def main():
     if os.path.dirname(out_csv):
         os.makedirs(os.path.dirname(out_csv), exist_ok=True)
     raw_files = glob.glob(
-        os.path.join(in_dir, "**", "raw_cy_*_h11_*_g_*.jsonl"), recursive=True
+        os.path.join(in_dir, "**", "raw_*cy_*_h11_*_g_*.jsonl"), recursive=True
     )
 
     results = []
@@ -541,13 +561,17 @@ def main():
     if args.cy_index:
         cy_set = set(args.cy_index)
         raw_files = [
-            f for f in raw_files if int(re.search(r"cy_(\d+)", f).group(1)) in cy_set
+            f
+            for f in raw_files
+            if int(re.search(r"cy_(\d+)_h11_", os.path.basename(f)).group(1)) in cy_set
         ]
 
     raw_files.sort()
 
     for f in raw_files:
-        m = re.search(r"cy_(\d+)_h11_(\d+)_g_(\d+)", f)
+        bname = os.path.basename(f)
+        m = re.search(r"cy_(\d+)_h11_(\d+)_g_(\d+)", bname)
+        src_m = re.search(r"raw_src_cy_(\d+)_tgt_", bname)
         if m:
             cy_id = int(m.group(1))
             h11 = int(m.group(2))
@@ -555,6 +579,8 @@ def main():
 
             row = process_manifold(cy_id, h11, g, db, args.workers, raw_path=f)
             if row:
+                if src_m:
+                    row["src_cy"] = int(src_m.group(1))
                 # Capture ttype from the directory structure if it is nested
                 path_parts = f.split(os.sep)
                 in_dir_parts = in_dir.rstrip(os.sep).split(os.sep)

@@ -1,0 +1,25 @@
+# macOS & OS metadata
+.DS_Store
+._*
+
+# Python caches & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.ruff_cache/
+
+# Generated geometry & local run outputs
+cy_geometry_exports/
+sol_runs*/
+closed_runs*/
+Analysis_Plots*/
+
+# Extracted scan archives inside results_2607.00078/ (downloaded from GitHub Releases)
+results_2607.00078/Sol_Runs/
+results_2607.00078/Sol_Runs_CP/
+results_2607.00078/Sol_Runs_Extra/
+results_2607.00078/Sol_Runs_TL/
+results_2607.00078/reproduced_csv/
+*.tar.gz
